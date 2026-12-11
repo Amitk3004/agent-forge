@@ -42,3 +42,6 @@ next-env.d.ts
 
 .slingshot
 .vscode
+
+# Claude Code: share project skills, keep personal settings local
+.claude/settings.local.json
