@@ -1,5 +1,5 @@
-<!-- BEGIN:nextjs-agent-rules -->
-# This is NOT the Next.js you know
+# Agent instructions
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
-<!-- END:nextjs-agent-rules -->
+All project instructions for coding agents live in [CLAUDE.md](CLAUDE.md): stack, agreed decisions, infrastructure, verification and git workflow. Read it before making changes.
+
+Note: this project uses Next.js 14.2.3 (App Router). There is no `node_modules/next/dist/docs/` directory.
