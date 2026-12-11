@@ -7,7 +7,7 @@ import {
   createUIMessageStreamResponse,
   type UIMessage,
 } from 'ai';
-import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone } from './tools';
+import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone, getUserLocation } from './tools';
 import { getModel, type ModelConfig, type SamplingParam, type SamplingSettings } from '@/lib/models';
 import { TOOLS_ENABLED } from '@/lib/features';
 import { GUARDRAIL_ENABLED, checkInput } from '@/lib/guardrail';
@@ -41,7 +41,9 @@ RULES:
 - Do not make up information. If you cannot find it with the available tools, say so.
 - Do not return search results from before ${now.getFullYear() - 1} unless the user specifically asks for historical data.
 - Stock prices change every second. ALWAYS call getStockPrice for every stock-related question, even if the same symbol appeared earlier in this conversation. Never reuse a previous tool result for stock data.
-- Weather changes constantly. ALWAYS call getWeather for every weather-related question, even if the same city appeared earlier in this conversation. Never reuse a previous tool result for weather data.`;
+- Weather changes constantly. ALWAYS call getWeather for every weather-related question, even if the same city appeared earlier in this conversation. Never reuse a previous tool result for weather data.
+- If the answer depends on the user's own location (e.g. "weather here", "near me", "local news", "what time is it for me") and they have not named a place, call getUserLocation FIRST, on its own, and wait for its result. Only then choose the next tool (getWeather, getTimeZone, webSearch, ...) and pass it the returned city. Never guess the user's location, and never call getUserLocation when the user has named a place.
+- getUserLocation runs in the user's browser. Mention the city you used. If it returns no city, pass "latitude,longitude" to getWeather instead. If it fails (e.g. permission denied), ask the user which city they are in; do not guess.`;
 }
 
 // Keep only params this model supports, clamped to its range.
@@ -148,7 +150,14 @@ export async function POST(req: Request) {
     messages: await convertToModelMessages(messages),
     ...(TOOLS_ENABLED
       ? {
-          tools: { webSearch, getWeather, getCurrentDateTime, getStockPrice, getTimeZone },
+          tools: {
+            webSearch,
+            getWeather,
+            getCurrentDateTime,
+            getStockPrice,
+            getTimeZone,
+            getUserLocation,
+          },
           stopWhen: stepCountIs(5),
         }
       : {}),

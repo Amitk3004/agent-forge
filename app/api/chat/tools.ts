@@ -182,3 +182,12 @@ export const getCurrentDateTime = {
     };
   },
 };
+
+// Client-side tool: no execute, so the stream stops at the call. The browser asks for location
+// permission (navigator.geolocation, see lib/location.ts), sends the result back with
+// addToolOutput, and useChat resubmits so the agent loop continues with the next tool.
+export const getUserLocation = {
+  description:
+    "Get the user's current location (city, region, country, coordinates) from their browser's geolocation. Call this FIRST, on its own, whenever the answer depends on where the user is and they have not named a place (e.g. \"weather here\", \"near me\", \"local news\", \"my time\"). Then use the returned city in the next tool call.",
+  inputSchema: z.object({}),
+};

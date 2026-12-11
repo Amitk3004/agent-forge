@@ -1,6 +1,7 @@
 'use client';
 
 import { useChat } from '@ai-sdk/react';
+import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai';
 import { useEffect, useRef, useState } from 'react';
 import { MessageBubble } from './components/MessageBubble';
 import { StatusIndicator } from './components/StatusIndicator';
@@ -8,16 +9,43 @@ import { SuggestedPrompts } from './components/SuggestedPrompts';
 import { Header } from './components/Header';
 import { SettingsPanel } from './components/SettingsPanel';
 import { DEFAULT_MODEL_KEY, getModel, type SamplingSettings } from '@/lib/models';
+import { getBrowserLocation } from '@/lib/location';
 
 const STORAGE_KEY = 'agentforge-chat';
 const SETTINGS_KEY = 'agentforge-settings';
 
 export default function ChatPage() {
-  const { messages, sendMessage, stop, status, setMessages, error } = useChat();
   const [input, setInput] = useState('');
   const [hydrated, setHydrated] = useState(false);
   const [modelKey, setModelKey] = useState(DEFAULT_MODEL_KEY);
   const [settings, setSettings] = useState<SamplingSettings>({});
+
+  // onToolCall is captured once by useChat, so read the latest model/settings through a ref.
+  const bodyRef = useRef({ modelKey, settings });
+  bodyRef.current = { modelKey, settings };
+
+  const { messages, sendMessage, stop, status, setMessages, error, addToolOutput } = useChat({
+    // Resubmit once every tool call in the last reply has an output, so the agent loop continues.
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
+    // Client-side tools (no server execute). Don't await addToolOutput here: it can deadlock the chat.
+    onToolCall: async ({ toolCall }) => {
+      if (toolCall.dynamic || toolCall.toolName !== 'getUserLocation') return;
+      // The output may land after the stream ends, so pass the request body for the resend.
+      const options = { body: bodyRef.current };
+      try {
+        const output = await getBrowserLocation();
+        addToolOutput({ tool: 'getUserLocation', toolCallId: toolCall.toolCallId, output, options });
+      } catch (err) {
+        addToolOutput({
+          tool: 'getUserLocation',
+          toolCallId: toolCall.toolCallId,
+          state: 'output-error',
+          errorText: err instanceof Error ? err.message : String(err),
+          options,
+        });
+      }
+    },
+  });
   const isLoading = status === 'streaming' || status === 'submitted';
 
   // Restore persisted messages and settings after mount (client-only)

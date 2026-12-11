@@ -5,12 +5,17 @@ const TOOL_LABELS: Record<string, string> = {
   getWeather: 'Fetching weather',
   getStockPrice: 'Fetching stock data',
   getTimeZone: 'Looking up timezone',
+  getUserLocation: 'Waiting for location permission',
 };
 
 export function StatusIndicator({ messages, status }: { messages: UIMessage[]; status: string }) {
-  if (status !== 'streaming' && status !== 'submitted') return null;
-
   const lastMsg = messages.at(-1);
+  // A client-side tool (getUserLocation) runs after the stream ends, while status is 'ready'.
+  const awaitingClientTool =
+    lastMsg?.role === 'assistant' &&
+    lastMsg.parts.some((p) => isToolUIPart(p) && getToolName(p) === 'getUserLocation' && p.state === 'input-available');
+  if (status !== 'streaming' && status !== 'submitted' && !awaitingClientTool) return null;
+
   const activeTool =
     lastMsg?.role === 'assistant'
       ? lastMsg.parts.findLast(

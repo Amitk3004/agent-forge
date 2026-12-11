@@ -20,6 +20,8 @@ const TOOL_PROMPTS = [
   "What's Tesla's stock price?",
   "What time is it in Dubai?",
   "Weather in New York",
+  "What's the weather near me?",
+  "Latest local news where I am",
 ];
 
 const SECTIONS = [
