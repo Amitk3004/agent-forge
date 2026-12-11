@@ -52,11 +52,13 @@ The goal: demonstrate a production-grade agentic AI system covering the full spe
 - **`getWeather`** — live weather from WeatherAPI.com with condition-aware gradient card; shows feels-like, humidity, wind speed/direction, UV index
 - **`getStockPrice`** — live stock quote from Alpha Vantage — price, change %, open/high/low stats row
 - **`getTimeZone`** — local time, date, and UTC offset for a city via Node's `Intl` API; 32-city lookup map, no API key needed
+- **`getUserLocation`** — client-side tool: the browser gets coordinates with `navigator.geolocation.getCurrentPosition()` (permission prompt) and names the place with BigDataCloud's free reverse geocoder (no key). The system prompt makes the model call it first, alone, for location-dependent questions, then pass the city to the next tool; on permission denial the model asks for the city
 - **`getCurrentDateTime`** — returns ISO date/time as LLM context only, never shown in UI
 
 ### UI Cards
 - **WeatherCard** — condition-aware gradient with emoji icon + stats grid (feels-like, humidity, wind, UV)
 - **StockCard** — price, green/red change indicator with ↑↓ arrows, open/high/low stats
+- **LocationCard** — emerald/teal gradient with city, region/country, GPS/Wi-Fi accuracy badge
 - **TimeZoneCard** — indigo/purple gradient with local time, date, timezone abbreviation and UTC offset
 - **SearchCard** — Tavily results with domain source badges; collapsible (shows 2 by default, expand to see all)
 - **GuardrailCard** — red (blocked) / amber (masked) verdict with policy chips
@@ -67,6 +69,7 @@ The goal: demonstrate a production-grade agentic AI system covering the full spe
 ### Architecture
 - **Per-tool UI cards** — each tool result renders as a dedicated typed component
 - **Tool dispatcher pattern** — `ToolOutput.tsx` maps `toolName → card` in one place
+- **Client-side tool pattern** — a tool with no server `execute` runs in the browser via `onToolCall` + `addToolOutput`, and `sendAutomaticallyWhen` resubmits to continue the loop
 - **Context-only tool pattern** — tools that inform the LLM but return `null` in UI (e.g. `getCurrentDateTime`)
 - **Component-based layout** — `Header`, `MessageBubble`, `StatusIndicator`, `ToolOutput`, `SuggestedPrompts` are independent and composable
 

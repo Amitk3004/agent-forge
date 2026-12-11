@@ -3,6 +3,7 @@ import { WeatherCard, type WeatherOutput } from './WeatherCard';
 import { SearchCard, type SearchOutput } from './SearchCard';
 import { StockCard, type StockOutput } from './StockCard';
 import { TimeZoneCard, type TimeZoneOutput } from './TimeZoneCard';
+import { LocationCard, type LocationOutput } from './LocationCard';
 
 export function ToolOutput({ part }: { part: ToolUIPart<UITools> | DynamicToolUIPart }) {
   const toolName = getToolName(part);
@@ -17,6 +18,7 @@ export function ToolOutput({ part }: { part: ToolUIPart<UITools> | DynamicToolUI
       case 'webSearch':         return <SearchCard output={part.output as SearchOutput} />;
       case 'getStockPrice':     return <StockCard output={part.output as StockOutput} />;
       case 'getTimeZone':       return <TimeZoneCard output={part.output as TimeZoneOutput} />;
+      case 'getUserLocation':   return <LocationCard output={part.output as LocationOutput} />;
       case 'getCurrentDateTime': return null;
       default:
         return (

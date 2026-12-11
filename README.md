@@ -1,6 +1,6 @@
 # AgentForge - AI Chat
 
-A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and **Amazon Bedrock**. Model inference runs on Bedrock (Amazon Nova 2 Lite by default, with a switchable model list), every user message is screened by **Amazon Bedrock Guardrails** before it reaches the model, and the model can call tools — web search, live weather, stock prices, timezones — with each result rendered as a dedicated UI card.
+A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and **Amazon Bedrock**. Model inference runs on Bedrock (Amazon Nova 2 Lite by default, with a switchable model list), every user message is screened by **Amazon Bedrock Guardrails** before it reaches the model, and the model can call tools — web search, live weather, stock prices, timezones, the user's location — with each result rendered as a dedicated UI card.
 
 ---
 
@@ -24,6 +24,8 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 - **Multi-step tools** — the model decides when to call tools, executes them server-side, and continues with a grounded answer (up to 5 steps)
 - **Feature flag** — `lib/features.ts` turns all tools on or off without removing any code
 - **Date-aware context** — today's date is injected into the system prompt; `getCurrentDateTime` is LLM-only context, never shown in the UI
+- **Location-aware answers** — for "near me" / "weather here" questions the model calls `getUserLocation` first, on its own, then passes the returned city to the next tool
+- **Client-side tools** — `getUserLocation` has no server `execute`: the browser runs it (`onToolCall` in `page.tsx`), returns the result with `addToolOutput`, and `useChat` resubmits automatically so the agent loop continues
 - **Live status indicator** — shows which tool is running ("Searching the web…") instead of a generic spinner
 
 ### Chat experience
@@ -35,7 +37,7 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 - **Scroll-to-bottom button** when scrolled up
 
 ### UI cards
-- **WeatherCard**, **StockCard**, **TimeZoneCard**, **SearchCard** (collapsible, with source badges)
+- **WeatherCard**, **StockCard**, **TimeZoneCard**, **LocationCard**, **SearchCard** (collapsible, with source badges)
 - **GuardrailCard** — blocked / masked verdict with the policies that fired
 
 ---
@@ -48,6 +50,7 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 | `getWeather` | Live weather from WeatherAPI.com — feels-like, humidity, wind, UV | WeatherAPI key |
 | `getStockPrice` | Live stock quote from Alpha Vantage — price, change %, open/high/low | Alpha Vantage key |
 | `getTimeZone` | Local time, date, and UTC offset for a city via Node's `Intl` API | — |
+| `getUserLocation` | **Runs in the browser.** Location from `navigator.geolocation.getCurrentPosition()` (asks for permission), turned into city / region / country by BigDataCloud's free reverse geocoder | — |
 | `getCurrentDateTime` | Current ISO date/time as LLM context — **never rendered in the UI** | — |
 
 ---
@@ -100,6 +103,7 @@ No separate backend is needed: the Next.js route handler is the server, and Bedr
 lib/
 ├── models.ts                   # Model allowlist: Bedrock IDs, sampling ranges, top-K field
 ├── features.ts                 # TOOLS_ENABLED flag
+├── location.ts                 # Browser geolocation + reverse geocoding for getUserLocation (client only)
 ├── guardrail.ts                # ApplyGuardrail call + verdict parsing (server only)
 └── guardrail-types.ts          # Verdict types shared by route and UI
 app/
@@ -111,7 +115,7 @@ app/
 │   ├── GuardrailCard.tsx       # Blocked / masked verdict card
 │   ├── StatusIndicator.tsx     # Live "Thinking / Searching…" indicator
 │   ├── ToolOutput.tsx          # Dispatcher: toolName → card component
-│   ├── WeatherCard.tsx, StockCard.tsx, TimeZoneCard.tsx, SearchCard.tsx
+│   ├── WeatherCard.tsx, StockCard.tsx, TimeZoneCard.tsx, LocationCard.tsx, SearchCard.tsx
 │   └── SuggestedPrompts.tsx    # Empty-state prompt chips
 └── api/chat/
     ├── route.ts                # Guardrail check → streamText on Bedrock
