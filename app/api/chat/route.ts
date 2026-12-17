@@ -7,7 +7,7 @@ import {
   createUIMessageStreamResponse,
   type UIMessage,
 } from 'ai';
-import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone, getUserLocation, searchKnowledgeBase, KB_ENABLED } from './tools';
+import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone, getUserLocation, createSearchKnowledgeBaseTool, KB_ENABLED } from './tools';
 import { getModel, type ModelConfig, type SamplingParam, type SamplingSettings } from '@/lib/models';
 import { TOOLS_ENABLED } from '@/lib/features';
 import { GUARDRAIL_ENABLED, checkInput } from '@/lib/guardrail';
@@ -105,10 +105,11 @@ function sanitizeHistory(messages: UIMessage[]): UIMessage[] {
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function POST(req: Request) {
-  const { messages: incoming, modelKey, settings }: {
+  const { messages: incoming, modelKey, settings, sessionId = '' }: {
     messages: UIMessage[];
     modelKey?: string;
     settings?: SamplingSettings;
+    sessionId?: string;
   } = await req.json();
 
   let messages = sanitizeHistory(incoming);
@@ -161,7 +162,7 @@ export async function POST(req: Request) {
             getStockPrice,
             getTimeZone,
             getUserLocation,
-            ...(KB_ENABLED ? { searchKnowledgeBase } : {}),
+            ...(KB_ENABLED ? { searchKnowledgeBase: createSearchKnowledgeBaseTool(sessionId) } : {}),
           },
           stopWhen: stepCountIs(5),
         }

@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { SettingsPanel } from './SettingsPanel';
+import { DocUploadPanel } from './DocUploadPanel';
+import { FileLibrary } from './FileLibrary';
 import type { SamplingSettings } from '@/lib/models';
 
 function ChevronIcon({ open }: { open: boolean }) {
@@ -40,6 +42,7 @@ function DocsIcon() {
 export function Sidebar({
   open,
   onClose,
+  sessionId,
   modelKey,
   settings,
   onModelChange,
@@ -48,6 +51,7 @@ export function Sidebar({
 }: {
   open: boolean;
   onClose: () => void;
+  sessionId: string;
   modelKey: string;
   settings: SamplingSettings;
   onModelChange: (key: string) => void;
@@ -56,6 +60,7 @@ export function Sidebar({
 }) {
   const [settingsOpen, setSettingsOpen] = useState(true);
   const [docsOpen, setDocsOpen] = useState(false);
+  const [fileRefreshKey, setFileRefreshKey] = useState(0);
 
   return (
     <>
@@ -131,14 +136,12 @@ export function Sidebar({
               <ChevronIcon open={docsOpen} />
             </button>
             {docsOpen && (
-              <div className="px-4 pb-4">
-                <div className="rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-center">
-                  <div className="text-2xl mb-2">📄</div>
-                  <p className="text-xs font-medium text-gray-500 mb-1">Coming soon</p>
-                  <p className="text-xs text-gray-400 leading-relaxed">
-                    Upload PDFs, DOCX, and TXT files to chat with your documents using Bedrock Knowledge Bases.
-                  </p>
-                </div>
+              <div className="px-3 pb-4 space-y-3">
+                <DocUploadPanel
+                  sessionId={sessionId}
+                  onUploaded={() => setFileRefreshKey((k) => k + 1)}
+                />
+                <FileLibrary sessionId={sessionId} refreshKey={fileRefreshKey} />
               </div>
             )}
           </div>

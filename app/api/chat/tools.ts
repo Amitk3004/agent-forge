@@ -196,14 +196,17 @@ export const getUserLocation = {
   inputSchema: z.object({}),
 };
 
-export const searchKnowledgeBase = {
-  description:
-    'Search the knowledge base for relevant passages from pre-loaded documents (PDFs, articles, guides). Call this whenever the user asks about topics that may be covered in the available documents, or when they explicitly mention "documents", "files", "knowledge base", or ask you to search uploaded content.',
-  inputSchema: z.object({
-    query: z.string().describe('A focused search query to find relevant document passages'),
-  }),
-  execute: async ({ query }: { query: string }): Promise<DocSourceOutput> => {
-    const chunks = await retrieveChunks(query);
-    return { query, chunks };
-  },
-};
+// Factory: closes over sessionId so the metadata filter is applied per-request.
+export function createSearchKnowledgeBaseTool(sessionId: string) {
+  return {
+    description:
+      'Search the knowledge base for relevant passages from pre-loaded documents (PDFs, articles, guides). Call this whenever the user asks about topics that may be covered in the available documents, or when they explicitly mention "documents", "files", "knowledge base", or ask you to search uploaded content.',
+    inputSchema: z.object({
+      query: z.string().describe('A focused search query to find relevant document passages'),
+    }),
+    execute: async ({ query }: { query: string }): Promise<DocSourceOutput> => {
+      const chunks = await retrieveChunks(query, sessionId || undefined);
+      return { query, chunks };
+    },
+  };
+}

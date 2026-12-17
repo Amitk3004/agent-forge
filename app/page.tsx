@@ -13,6 +13,7 @@ import { getBrowserLocation } from '@/lib/location';
 
 const STORAGE_KEY = 'agentforge-chat';
 const SETTINGS_KEY = 'agentforge-settings';
+const SESSION_KEY = 'agentforge-session';
 
 export default function ChatPage() {
   const [input, setInput] = useState('');
@@ -20,10 +21,11 @@ export default function ChatPage() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [modelKey, setModelKey] = useState(DEFAULT_MODEL_KEY);
   const [settings, setSettings] = useState<SamplingSettings>({});
+  const [sessionId, setSessionId] = useState('');
 
   // onToolCall is captured once by useChat, so read the latest model/settings through a ref.
-  const bodyRef = useRef({ modelKey, settings });
-  bodyRef.current = { modelKey, settings };
+  const bodyRef = useRef({ modelKey, settings, sessionId });
+  bodyRef.current = { modelKey, settings, sessionId };
 
   const { messages, sendMessage, stop, status, setMessages, error, addToolOutput } = useChat({
     // Resubmit once every tool call in the last reply has an output, so the agent loop continues.
@@ -60,6 +62,12 @@ export default function ChatPage() {
         setModelKey(getModel(parsed.modelKey).key);
         setSettings(parsed.settings ?? {});
       }
+      let sid = localStorage.getItem(SESSION_KEY) ?? '';
+      if (!sid) {
+        sid = crypto.randomUUID();
+        localStorage.setItem(SESSION_KEY, sid);
+      }
+      setSessionId(sid);
     } catch {}
     setHydrated(true);
   }, []);
@@ -71,8 +79,8 @@ export default function ChatPage() {
     } catch {}
   }, [hydrated, modelKey, settings]);
 
-  // Each request carries the current model + sampling settings; the history itself is the memory.
-  const send = (text: string) => sendMessage({ text }, { body: { modelKey, settings } });
+  // Each request carries the current model, sampling settings, and session ID.
+  const send = (text: string) => sendMessage({ text }, { body: { modelKey, settings, sessionId } });
 
   // Persist messages to localStorage on every change
   useEffect(() => {
@@ -123,6 +131,7 @@ export default function ChatPage() {
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        sessionId={sessionId}
         modelKey={modelKey}
         settings={settings}
         onModelChange={(key) => { setModelKey(key); setSettings({}); }}
