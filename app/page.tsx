@@ -7,7 +7,7 @@ import { MessageBubble } from './components/MessageBubble';
 import { StatusIndicator } from './components/StatusIndicator';
 import { SuggestedPrompts } from './components/SuggestedPrompts';
 import { Header } from './components/Header';
-import { SettingsPanel } from './components/SettingsPanel';
+import { Sidebar } from './components/Sidebar';
 import { DEFAULT_MODEL_KEY, getModel, type SamplingSettings } from '@/lib/models';
 import { getBrowserLocation } from '@/lib/location';
 
@@ -17,6 +17,7 @@ const SETTINGS_KEY = 'agentforge-settings';
 export default function ChatPage() {
   const [input, setInput] = useState('');
   const [hydrated, setHydrated] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [modelKey, setModelKey] = useState(DEFAULT_MODEL_KEY);
   const [settings, setSettings] = useState<SamplingSettings>({});
 
@@ -118,75 +119,87 @@ export default function ChatPage() {
   };
 
   return (
-    <main className="flex flex-col h-screen max-w-2xl mx-auto relative">
-      <Header onClear={clearChat} disabled={isLoading} showClear={hydrated && messages.length > 0} />
-      <SettingsPanel
+    <div className="flex h-screen bg-gray-50">
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
         modelKey={modelKey}
         settings={settings}
         onModelChange={(key) => { setModelKey(key); setSettings({}); }}
         onSettingsChange={setSettings}
         disabled={isLoading}
       />
-      <div
-        ref={listRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto space-y-4 p-4"
-      >
-        {hydrated && messages.length === 0 && (
-          <SuggestedPrompts
-            onSelect={send}
-            disabled={isLoading}
-          />
-        )}
-        {messages.map((m) => (
-          <MessageBubble key={m.id} message={m} />
-        ))}
-        <StatusIndicator messages={messages} status={status} />
-        {error && (
-          <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-            <span className="font-semibold">Request failed:</span> {error.message}
+
+      <div className="flex-1 flex flex-col min-w-0 relative">
+        <Header
+          onClear={clearChat}
+          onMenuToggle={() => setSidebarOpen((o) => !o)}
+          disabled={isLoading}
+          showClear={hydrated && messages.length > 0}
+        />
+
+        <div
+          ref={listRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto"
+        >
+          <div className="max-w-2xl mx-auto px-4 pt-4 pb-4 space-y-4">
+            {hydrated && messages.length === 0 && (
+              <SuggestedPrompts onSelect={send} disabled={isLoading} />
+            )}
+            {messages.map((m) => (
+              <MessageBubble key={m.id} message={m} />
+            ))}
+            <StatusIndicator messages={messages} status={status} />
+            {error && (
+              <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                <span className="font-semibold">Request failed:</span> {error.message}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {showScrollBtn && (
+          <div className="absolute bottom-20 left-0 right-0 flex justify-center pointer-events-none z-10">
+            <button
+              onClick={scrollToBottom}
+              className="pointer-events-auto bg-white border border-gray-200 rounded-full w-8 h-8 flex items-center justify-center shadow-md hover:shadow-lg text-gray-500 hover:text-gray-700 transition-all"
+              title="Scroll to bottom"
+            >
+              ↓
+            </button>
           </div>
         )}
-      </div>
 
-      {showScrollBtn && (
-        <div className="absolute bottom-20 left-0 right-0 flex justify-center pointer-events-none">
-          <button
-            onClick={scrollToBottom}
-            className="pointer-events-auto bg-white border border-gray-200 rounded-full w-8 h-8 flex items-center justify-center shadow-md hover:shadow-lg text-gray-500 hover:text-gray-700 transition-all"
-            title="Scroll to bottom"
-          >
-            ↓
-          </button>
+        <div className="shrink-0 bg-white border-t border-gray-100">
+          <form onSubmit={handleSubmit} className="max-w-2xl mx-auto flex gap-2 p-4">
+            <input
+              className="flex-1 border border-gray-300 rounded-full px-4 py-2 text-sm outline-none focus:border-blue-500"
+              value={input}
+              placeholder="Type a message…"
+              onChange={(e) => setInput(e.target.value)}
+              disabled={isLoading}
+            />
+            {isLoading ? (
+              <button
+                type="button"
+                onClick={stop}
+                className="bg-red-500 text-white rounded-full px-5 py-2 text-sm font-medium hover:bg-red-600 transition-colors"
+              >
+                Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                className="bg-blue-600 text-white rounded-full px-5 py-2 text-sm font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
+              >
+                Send
+              </button>
+            )}
+          </form>
         </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="flex gap-2 p-4 border-t border-gray-100 bg-white shrink-0">
-        <input
-          className="flex-1 border border-gray-300 rounded-full px-4 py-2 text-sm outline-none focus:border-blue-500"
-          value={input}
-          placeholder="Type a message…"
-          onChange={(e) => setInput(e.target.value)}
-          disabled={isLoading}
-        />
-        {isLoading ? (
-          <button
-            type="button"
-            onClick={stop}
-            className="bg-red-500 text-white rounded-full px-5 py-2 text-sm font-medium hover:bg-red-600 transition-colors"
-          >
-            Stop
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!input.trim()}
-            className="bg-blue-600 text-white rounded-full px-5 py-2 text-sm font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
-          >
-            Send
-          </button>
-        )}
-      </form>
-    </main>
+      </div>
+    </div>
   );
 }
