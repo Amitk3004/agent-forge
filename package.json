@@ -12,6 +12,7 @@
     "@ai-sdk/amazon-bedrock": "^4.0.193",
     "@ai-sdk/openai": "^3.0.63",
     "@ai-sdk/react": "^3.0.179",
+    "@aws-sdk/client-bedrock-agent-runtime": "^3.1192.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1148.0",
     "@tailwindcss/typography": "^0.5.19",
     "ai": "^6.0.177",

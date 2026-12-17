@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { retrieveChunks } from '@/lib/bedrock-kb';
+import type { DocSourceOutput } from '@/lib/bedrock-kb-types';
+
+export const KB_ENABLED = Boolean(process.env.KNOWLEDGE_BASE_ID);
 
 export const webSearch = {
   description:
@@ -190,4 +194,16 @@ export const getUserLocation = {
   description:
     "Get the user's current location (city, region, country, coordinates) from their browser's geolocation. Call this FIRST, on its own, whenever the answer depends on where the user is and they have not named a place (e.g. \"weather here\", \"near me\", \"local news\", \"my time\"). Then use the returned city in the next tool call.",
   inputSchema: z.object({}),
+};
+
+export const searchKnowledgeBase = {
+  description:
+    'Search the knowledge base for relevant passages from pre-loaded documents (PDFs, articles, guides). Call this whenever the user asks about topics that may be covered in the available documents, or when they explicitly mention "documents", "files", "knowledge base", or ask you to search uploaded content.',
+  inputSchema: z.object({
+    query: z.string().describe('A focused search query to find relevant document passages'),
+  }),
+  execute: async ({ query }: { query: string }): Promise<DocSourceOutput> => {
+    const chunks = await retrieveChunks(query);
+    return { query, chunks };
+  },
 };

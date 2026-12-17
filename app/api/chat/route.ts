@@ -7,7 +7,7 @@ import {
   createUIMessageStreamResponse,
   type UIMessage,
 } from 'ai';
-import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone, getUserLocation } from './tools';
+import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone, getUserLocation, searchKnowledgeBase, KB_ENABLED } from './tools';
 import { getModel, type ModelConfig, type SamplingParam, type SamplingSettings } from '@/lib/models';
 import { TOOLS_ENABLED } from '@/lib/features';
 import { GUARDRAIL_ENABLED, checkInput } from '@/lib/guardrail';
@@ -30,6 +30,10 @@ TODAY'S DATE: ${currentDate}
 You have no access to the internet or live data. Answer from your own knowledge, and say so plainly when a question needs current information you may not have. Do not make up facts.`;
   }
 
+  const kbRules = KB_ENABLED ? `
+- When the user asks about documents, files, PDFs, or topics that might be covered in the knowledge base, call searchKnowledgeBase FIRST with a focused query. After retrieving chunks, synthesize an answer and cite the document file names.
+- If searchKnowledgeBase returns no results, say so and offer to search the web instead.` : '';
+
   return `You are AgentForge, a helpful assistant with access to web search, weather, and other tools.
 
 TODAY'S DATE: ${currentDate}
@@ -43,7 +47,7 @@ RULES:
 - Stock prices change every second. ALWAYS call getStockPrice for every stock-related question, even if the same symbol appeared earlier in this conversation. Never reuse a previous tool result for stock data.
 - Weather changes constantly. ALWAYS call getWeather for every weather-related question, even if the same city appeared earlier in this conversation. Never reuse a previous tool result for weather data.
 - If the answer depends on the user's own location (e.g. "weather here", "near me", "local news", "what time is it for me") and they have not named a place, call getUserLocation FIRST, on its own, and wait for its result. Only then choose the next tool (getWeather, getTimeZone, webSearch, ...) and pass it the returned city. Never guess the user's location, and never call getUserLocation when the user has named a place.
-- getUserLocation runs in the user's browser. Mention the city you used. If it returns no city, pass "latitude,longitude" to getWeather instead. If it fails (e.g. permission denied), ask the user which city they are in; do not guess.`;
+- getUserLocation runs in the user's browser. Mention the city you used. If it returns no city, pass "latitude,longitude" to getWeather instead. If it fails (e.g. permission denied), ask the user which city they are in; do not guess.${kbRules}`;
 }
 
 // Keep only params this model supports, clamped to its range.
@@ -157,6 +161,7 @@ export async function POST(req: Request) {
             getStockPrice,
             getTimeZone,
             getUserLocation,
+            ...(KB_ENABLED ? { searchKnowledgeBase } : {}),
           },
           stopWhen: stepCountIs(5),
         }
