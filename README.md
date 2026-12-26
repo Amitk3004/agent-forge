@@ -1,6 +1,6 @@
 # AgentForge - AI Chat
 
-A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and **Amazon Bedrock**. Model inference runs on Bedrock (Amazon Nova 2 Lite by default, with a switchable model list), every user message is screened by **Amazon Bedrock Guardrails** before it reaches the model, and the model can call tools — web search, live weather, stock prices, timezones, the user's location — with each result rendered as a dedicated UI card.
+A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and **Amazon Bedrock**. Model inference runs on Bedrock (Amazon Nova 2 Lite by default, with a switchable model list), every user message is screened by **Amazon Bedrock Guardrails** before it reaches the model, and the model can call tools — web search, live weather, stock prices, timezones, the user's location — and query a **Bedrock Knowledge Base** (RAG over your own documents) with each result rendered as a dedicated UI card.
 
 ---
 
@@ -36,9 +36,32 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 - **Clear chat** — shown only when there is a conversation
 - **Scroll-to-bottom button** when scrolled up
 
+### RAG — Amazon Bedrock Knowledge Base
+- **`searchKnowledgeBase` tool** — the model calls the Knowledge Base `Retrieve` API, reads scored chunks as a tool result, then synthesises a grounded answer; streaming, guardrails and sampling settings all stay in force
+- **DocSourcesCard** — citation card showing the query, chunk snippets, source file name, and a relevance score badge (green ≥70%, amber ≥40%)
+- **Session document upload** — drag-and-drop or file picker; browser GETs a presigned S3 URL and PUTs directly to S3 (bypasses Vercel's 4.5 MB body limit); PDF, DOCX, TXT up to 10 MB
+- **Ingestion polling** — after upload the app starts a Knowledge Base ingestion job and polls every 3 s; the sidebar shows uploading → syncing → ready
+- **File library** — sidebar panel with My Files / Global tabs; session files are deletable
+- **Event-driven ingestion for deletes** — an S3 `ObjectRemoved` event triggers a Lambda that re-runs the ingestion job; the app DELETE handler only removes the S3 object
+- **Minimum relevance score** — chunks below 0.40 are dropped before they reach the model
+- **Session isolation** — session files carry `{scope:"session",sessionId:"..."}` metadata; global docs carry `{scope:"global"}`; a metadata filter keeps each session's context private
+
+### Chat mode
+- **General mode** — full tool access: web search, weather, stocks, timezones, location, knowledge base
+- **Documents mode** — only `searchKnowledgeBase` is active; model is physically restricted from using its own training knowledge; prescribed "not found" response when no relevant chunks are found
+
+### Output security
+- **Stream sanitizer** (`lib/sanitize.ts`) — wraps every model response and strips S3 URIs, AWS ARNs, bucket names and session paths before bytes leave the server
+- **Security rules** in every system prompt variant — model is instructed never to reveal infrastructure details
+
 ### UI cards
 - **WeatherCard**, **StockCard**, **TimeZoneCard**, **LocationCard**, **SearchCard** (collapsible, with source badges)
 - **GuardrailCard** — blocked / masked verdict with the policies that fired
+- **DocSourcesCard** — KB retrieval results with snippet preview and source attribution
+
+### Chat experience (continued)
+- **Auto-growing textarea** — expands up to 6 lines, then scrolls; Enter submits, Shift+Enter adds a newline
+- **Scroll-on-submit** — when the user scrolls up and submits, the view snaps to the new message and follows the stream
 
 ---
 
@@ -52,6 +75,7 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 | `getTimeZone` | Local time, date, and UTC offset for a city via Node's `Intl` API | — |
 | `getUserLocation` | **Runs in the browser.** Location from `navigator.geolocation.getCurrentPosition()` (asks for permission), turned into city / region / country by BigDataCloud's free reverse geocoder | — |
 | `getCurrentDateTime` | Current ISO date/time as LLM context — **never rendered in the UI** | — |
+| `searchKnowledgeBase` | Retrieves relevant passages from the Bedrock Knowledge Base (session and global documents). Active in both modes; *only* tool in Documents mode. | Bedrock KB (`KNOWLEDGE_BASE_ID`) |
 
 ---
 
@@ -61,11 +85,12 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 |---|---|
 | Framework | Next.js 14 (App Router), hosted on Vercel |
 | AI SDK | Vercel AI SDK v6 (`ai`, `@ai-sdk/react`, `@ai-sdk/amazon-bedrock`) |
-| Model inference | Amazon Bedrock — Amazon Nova 2 Lite (default); Claude Haiku 4.5 entry ready in `lib/models.ts` (commented out) |
+| Model inference | Amazon Bedrock — Amazon Nova 2 Lite (default), Amazon Ergo 1; Nova 2 Micro/Pro and Claude Haiku 4.5 entries in `lib/models.ts` (commented out) |
 | Guardrails | Amazon Bedrock Guardrails via `@aws-sdk/client-bedrock-runtime` (`ApplyGuardrail`) |
+| Knowledge Base | Amazon Bedrock Knowledge Base via `@aws-sdk/client-bedrock-agent-runtime` (`RetrieveCommand`); documents in S3 (`@aws-sdk/client-s3`) |
 | Web search | Tavily Search API |
 | Weather / Stocks | WeatherAPI.com / Alpha Vantage |
-| Persistence | Browser `localStorage` |
+| Persistence | Browser `localStorage` for chat + settings; Amazon S3 for uploaded documents |
 | Styling | Tailwind CSS v3 + `@tailwindcss/typography`, `lucide-react` icons |
 | Markdown | `react-markdown` + `remark-gfm` |
 | Validation | Zod |
@@ -76,7 +101,7 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 
 ```
 Browser (useChat)
-   │  messages + modelKey + sampling settings
+   │  messages + modelKey + sampling settings + sessionId + chatMode
    ▼
 POST /api/chat  (Next.js route on Vercel)
    │
@@ -86,11 +111,17 @@ POST /api/chat  (Next.js route on Vercel)
    │        ├─ blocked → stream a GuardrailCard, stop (no model call)
    │        └─ masked  → replace text with anonymised version
    │
-   ├─ 3. streamText        Bedrock Converse ──► Nova 2 Lite / Claude Haiku 4.5
-   │        └─ tool calls  Tavily / WeatherAPI / Alpha Vantage (when enabled)
+   ├─ 3. activeTools       chatMode === 'documents' → KB tool only
+   │                        chatMode === 'general'   → all tools
+   │
+   ├─ 4. streamText        Bedrock Converse ──► Nova 2 Lite / Ergo 1 / …
+   │        └─ tool calls  webSearch / weather / stocks / searchKnowledgeBase
+   │                        (KB → Bedrock Retrieve API → scored chunks)
+   │
+   ├─ 5. withSanitizedBody strip S3 URIs, ARNs, session paths from stream
    │
    ▼
-UI message stream → MessageBubble renders text, tool cards, guardrail cards
+UI message stream → MessageBubble renders text, tool cards, guardrail cards, DocSourcesCard
 ```
 
 No separate backend is needed: the Next.js route handler is the server, and Bedrock and Guardrails are managed AWS services.
@@ -103,23 +134,35 @@ No separate backend is needed: the Next.js route handler is the server, and Bedr
 lib/
 ├── models.ts                   # Model allowlist: Bedrock IDs, sampling ranges, top-K field
 ├── features.ts                 # TOOLS_ENABLED flag
-├── location.ts                 # Browser geolocation + reverse geocoding for getUserLocation (client only)
+├── aws.ts                      # Shared AWS region + credentials (BEDROCK_* env vars)
+├── location.ts                 # Browser geolocation + reverse geocoding (client only)
 ├── guardrail.ts                # ApplyGuardrail call + verdict parsing (server only)
-└── guardrail-types.ts          # Verdict types shared by route and UI
+├── guardrail-types.ts          # Verdict types shared by route and UI
+├── sanitize.ts                 # Stream sanitizer: strips S3 URIs, ARNs, session paths
+├── bedrock-kb.ts               # Bedrock KB Retrieve API + S3 session-file check (server)
+└── bedrock-kb-types.ts         # KBChunk / DocSourceOutput types (server + client safe)
 app/
-├── page.tsx                    # Chat shell — persistence, model/settings state, scroll
+├── page.tsx                    # Chat shell — persistence, model/settings, sessionId, chatMode
 ├── components/
 │   ├── Header.tsx              # Branded header; clear button when chat is non-empty
+│   ├── Sidebar.tsx             # Collapsible sidebar: chat mode toggle, file library, settings
 │   ├── SettingsPanel.tsx       # Model dropdown + temperature / top P / top K sliders
 │   ├── MessageBubble.tsx       # Text, tool and guardrail parts; hover Copy action
 │   ├── GuardrailCard.tsx       # Blocked / masked verdict card
+│   ├── DocSourcesCard.tsx      # KB retrieval results with source file attribution
+│   ├── DocUploadPanel.tsx      # Drag-and-drop upload with upload → syncing → ready states
+│   ├── FileLibrary.tsx         # My Files / Global tabs; session file deletion
 │   ├── StatusIndicator.tsx     # Live "Thinking / Searching…" indicator
 │   ├── ToolOutput.tsx          # Dispatcher: toolName → card component
 │   ├── WeatherCard.tsx, StockCard.tsx, TimeZoneCard.tsx, LocationCard.tsx, SearchCard.tsx
 │   └── SuggestedPrompts.tsx    # Empty-state prompt chips
-└── api/chat/
-    ├── route.ts                # Guardrail check → streamText on Bedrock
-    └── tools.ts                # Tool definitions (schema + execute)
+└── api/
+    ├── chat/
+    │   ├── route.ts            # Guardrail check → streamText on Bedrock (chat modes)
+    │   └── tools.ts            # Tool definitions (schema + execute)
+    ├── upload/route.ts         # GET presigned S3 URL + write metadata sidecar
+    ├── ingest/route.ts         # POST start ingestion job; GET poll job status
+    └── files/route.ts          # GET list session/global files; DELETE session file from S3
 ```
 
 ---
@@ -173,6 +216,13 @@ BEDROCK_SECRET_ACCESS_KEY=...
 BEDROCK_GUARDRAIL_ID=...
 BEDROCK_GUARDRAIL_VERSION=1
 
+# Bedrock Knowledge Base (RAG — omit to disable KB features)
+KNOWLEDGE_BASE_ID=...
+KB_S3_BUCKET_NAME=...          # S3 bucket that feeds the KB
+KB_DATA_SOURCE_ID=...          # KB data source ID (for StartIngestionJob)
+KB_GLOBAL_PREFIX=global/       # S3 prefix for shared / global documents
+KB_METADATA_FILTER=true        # 'true' to scope retrieval by session / global metadata
+
 # Tools
 TAVILY_API_KEY=tvly-...
 WEATHER_API_KEY=...
@@ -182,6 +232,24 @@ ALPHA_VANTAGE_API_KEY=...
 - **Tavily** — [app.tavily.com](https://app.tavily.com) (free tier)
 - **WeatherAPI** — [weatherapi.com](https://www.weatherapi.com) (free tier)
 - **Alpha Vantage** — [alphavantage.co](https://www.alphavantage.co/support/#api-key) (free tier: 25 req/day)
+
+IAM permissions needed for the KB features (add to the existing policy):
+
+```json
+{
+  "Effect": "Allow",
+  "Action": [
+    "bedrock:Retrieve",
+    "bedrock:StartIngestionJob",
+    "bedrock:GetIngestionJob",
+    "s3:PutObject",
+    "s3:GetObject",
+    "s3:DeleteObject",
+    "s3:ListBucket"
+  ],
+  "Resource": "*"
+}
+```
 
 ### 4. Run the dev server
 

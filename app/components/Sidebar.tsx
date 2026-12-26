@@ -39,10 +39,14 @@ function DocsIcon() {
   );
 }
 
+export type ChatMode = 'general' | 'documents';
+
 export function Sidebar({
   open,
   onClose,
   sessionId,
+  chatMode,
+  onChatModeChange,
   modelKey,
   settings,
   onModelChange,
@@ -52,6 +56,8 @@ export function Sidebar({
   open: boolean;
   onClose: () => void;
   sessionId: string;
+  chatMode: ChatMode;
+  onChatModeChange: (mode: ChatMode) => void;
   modelKey: string;
   settings: SamplingSettings;
   onModelChange: (key: string) => void;
@@ -59,7 +65,7 @@ export function Sidebar({
   disabled: boolean;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(true);
-  const [docsOpen, setDocsOpen] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(true);
   const [fileRefreshKey, setFileRefreshKey] = useState(0);
 
   return (
@@ -95,6 +101,43 @@ export function Sidebar({
           </div>
         </div>
 
+        {/* Chat mode toggle */}
+        <div className="px-3 py-2.5 border-b border-gray-100 shrink-0">
+          <div className="flex rounded-lg bg-gray-100 p-0.5">
+            <button
+              onClick={() => onChatModeChange('general')}
+              disabled={disabled}
+              className={`flex-1 flex items-center justify-center gap-1.5 text-xs font-medium py-1.5 rounded-md transition-all disabled:opacity-50 ${
+                chatMode === 'general'
+                  ? 'bg-white text-gray-900 shadow-sm'
+                  : 'text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="2" y1="12" x2="22" y2="12" />
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+              General
+            </button>
+            <button
+              onClick={() => onChatModeChange('documents')}
+              disabled={disabled}
+              className={`flex-1 flex items-center justify-center gap-1.5 text-xs font-medium py-1.5 rounded-md transition-all disabled:opacity-50 ${
+                chatMode === 'documents'
+                  ? 'bg-white text-blue-700 shadow-sm'
+                  : 'text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+              Documents
+            </button>
+          </div>
+        </div>
+
         {/* Sections */}
         <div className="flex-1 overflow-y-auto">
 
@@ -124,7 +167,7 @@ export function Sidebar({
           </div>
 
           {/* Documents */}
-          <div>
+          <div className={chatMode === 'general' ? 'opacity-50 pointer-events-none select-none' : ''}>
             <button
               onClick={() => setDocsOpen((o) => !o)}
               className="w-full flex items-center gap-2 px-4 py-2.5 text-left hover:bg-gray-50 transition-colors group"
@@ -135,7 +178,12 @@ export function Sidebar({
               </span>
               <ChevronIcon open={docsOpen} />
             </button>
-            {docsOpen && (
+            {chatMode === 'general' && (
+              <p className="px-4 pb-2.5 text-xs text-gray-400">
+                Switch to Documents mode to upload and search files.
+              </p>
+            )}
+            {docsOpen && chatMode === 'documents' && (
               <div className="px-3 pb-4 space-y-3">
                 <DocUploadPanel
                   sessionId={sessionId}

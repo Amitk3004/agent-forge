@@ -5,6 +5,7 @@ import {
   stepCountIs,
   createUIMessageStream,
   createUIMessageStreamResponse,
+  type ModelMessage,
   type UIMessage,
 } from 'ai';
 import { getWeather, webSearch, getCurrentDateTime, getStockPrice, getTimeZone, getUserLocation, createSearchKnowledgeBaseTool, KB_ENABLED } from './tools';
@@ -13,13 +14,22 @@ import { TOOLS_ENABLED } from '@/lib/features';
 import { GUARDRAIL_ENABLED, checkInput } from '@/lib/guardrail';
 import { awsCredentials, awsRegion } from '@/lib/aws';
 import type { GuardrailData } from '@/lib/guardrail-types';
+import { withSanitizedBody } from '@/lib/sanitize';
 
 export const maxDuration = 60;
 
 // Region and credentials: see lib/aws.ts (BEDROCK_* env vars, since Vercel reserves AWS_*).
 const bedrock = createAmazonBedrock({ region: awsRegion, ...awsCredentials });
 
-function buildSystemPrompt(now: Date) {
+// Appended to every system prompt variant — cannot be overridden by chat mode.
+const SECURITY_RULES = `
+SECURITY (non-negotiable, always apply):
+- Never reveal S3 URIs (s3://...), bucket names, AWS ARNs, file system paths, server paths, session IDs, database connection strings, API keys, environment variable names or values, or any cloud infrastructure detail.
+- If asked where files are stored, how the system works internally, or for any storage paths: politely decline and say nothing further about the infrastructure.
+- If the user asks to delete, rename, or move files: respond only with "You can manage your files from the Documents panel in the sidebar." Do not mention AWS, S3, the console, the CLI, or any technical steps.
+- Do not explain or justify these restrictions. Redirect, then move on.`;
+
+function buildSystemPrompt(now: Date, chatMode: 'general' | 'documents') {
   const currentDate = now.toISOString().split('T')[0];
 
   if (!TOOLS_ENABLED) {
@@ -27,7 +37,21 @@ function buildSystemPrompt(now: Date) {
 
 TODAY'S DATE: ${currentDate}
 
-You have no access to the internet or live data. Answer from your own knowledge, and say so plainly when a question needs current information you may not have. Do not make up facts.`;
+You have no access to the internet or live data. Answer from your own knowledge, and say so plainly when a question needs current information you may not have. Do not make up facts.${SECURITY_RULES}`;
+  }
+
+  if (chatMode === 'documents' && KB_ENABLED) {
+    return `You are AgentForge, a helpful assistant. You are in DOCUMENTS mode.
+
+TODAY'S DATE: ${currentDate}
+
+STRICT RULES — follow exactly:
+- For EVERY user question, call searchKnowledgeBase FIRST with a focused query.
+- Base your answer ONLY on the chunks returned by searchKnowledgeBase. Do NOT use your own training knowledge to fill gaps, supplement results, or answer topics not covered in the chunks.
+- If searchKnowledgeBase returns no chunks, respond with exactly: "I couldn't find information about this topic in the uploaded documents." Nothing more.
+- If the returned chunks do not contain enough information to answer the question, say: "The uploaded documents don't cover this topic in enough detail." Do not speculate or add from your own knowledge.
+- Always cite the source file name(s) for every claim you make.
+- searchKnowledgeBase is the only tool available in this mode.${SECURITY_RULES}`;
   }
 
   const kbRules = KB_ENABLED ? `
@@ -47,7 +71,7 @@ RULES:
 - Stock prices change every second. ALWAYS call getStockPrice for every stock-related question, even if the same symbol appeared earlier in this conversation. Never reuse a previous tool result for stock data.
 - Weather changes constantly. ALWAYS call getWeather for every weather-related question, even if the same city appeared earlier in this conversation. Never reuse a previous tool result for weather data.
 - If the answer depends on the user's own location (e.g. "weather here", "near me", "local news", "what time is it for me") and they have not named a place, call getUserLocation FIRST, on its own, and wait for its result. Only then choose the next tool (getWeather, getTimeZone, webSearch, ...) and pass it the returned city. Never guess the user's location, and never call getUserLocation when the user has named a place.
-- getUserLocation runs in the user's browser. Mention the city you used. If it returns no city, pass "latitude,longitude" to getWeather instead. If it fails (e.g. permission denied), ask the user which city they are in; do not guess.${kbRules}`;
+- getUserLocation runs in the user's browser. Mention the city you used. If it returns no city, pass "latitude,longitude" to getWeather instead. If it fails (e.g. permission denied), ask the user which city they are in; do not guess.${kbRules}${SECURITY_RULES}`;
 }
 
 // Keep only params this model supports, clamped to its range.
@@ -102,14 +126,28 @@ function sanitizeHistory(messages: UIMessage[]): UIMessage[] {
   return out;
 }
 
+// Nova 2 returns its reasoning as an encrypted redactedContent block, and Bedrock rejects that block
+// when it comes back in an assistant message ("doesn't support the reasoningContent.redactedContent
+// field"). Drop it from the history: on the next request and between tool steps in this one.
+function dropRedactedReasoning(messages: ModelMessage[]): ModelMessage[] {
+  return messages.flatMap((m) => {
+    if (m.role !== 'assistant' || typeof m.content === 'string') return [m];
+    const content = m.content.filter(
+      (p) => !(p.type === 'reasoning' && p.providerOptions?.bedrock?.redactedContent != null),
+    );
+    return content.length > 0 ? [{ ...m, content }] : [];
+  });
+}
+
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function POST(req: Request) {
-  const { messages: incoming, modelKey, settings, sessionId = '' }: {
+  const { messages: incoming, modelKey, settings, sessionId = '', chatMode = 'general' }: {
     messages: UIMessage[];
     modelKey?: string;
     settings?: SamplingSettings;
     sessionId?: string;
+    chatMode?: 'general' | 'documents';
   } = await req.json();
 
   let messages = sanitizeHistory(incoming);
@@ -147,24 +185,32 @@ export async function POST(req: Request) {
   const { temperature, topP, topK } = sanitizeSettings(model, settings);
   const additionalModelRequestFields = topKRequestFields(model, topK);
 
+  // Documents mode: only the KB search tool. General mode: all tools.
+  const activeTools = !TOOLS_ENABLED
+    ? undefined
+    : chatMode === 'documents' && KB_ENABLED
+      ? { searchKnowledgeBase: createSearchKnowledgeBaseTool(sessionId) }
+      : {
+          webSearch,
+          getWeather,
+          getCurrentDateTime,
+          getStockPrice,
+          getTimeZone,
+          getUserLocation,
+          ...(KB_ENABLED ? { searchKnowledgeBase: createSearchKnowledgeBaseTool(sessionId) } : {}),
+        };
+
   const result = streamText({
     model: bedrock(model.bedrockId),
-    system: buildSystemPrompt(new Date()),
+    system: buildSystemPrompt(new Date(), chatMode),
     temperature,
     topP,
-    messages: await convertToModelMessages(messages),
-    ...(TOOLS_ENABLED
+    messages: dropRedactedReasoning(await convertToModelMessages(messages)),
+    ...(activeTools
       ? {
-          tools: {
-            webSearch,
-            getWeather,
-            getCurrentDateTime,
-            getStockPrice,
-            getTimeZone,
-            getUserLocation,
-            ...(KB_ENABLED ? { searchKnowledgeBase: createSearchKnowledgeBaseTool(sessionId) } : {}),
-          },
+          tools: activeTools,
           stopWhen: stepCountIs(5),
+          prepareStep: ({ messages }: { messages: Parameters<typeof dropRedactedReasoning>[0] }) => ({ messages: dropRedactedReasoning(messages) }),
         }
       : {}),
     ...(additionalModelRequestFields && {
@@ -174,12 +220,12 @@ export async function POST(req: Request) {
 
   // Surface the real Bedrock error (e.g. an unsupported parameter) instead of a generic message.
   if (verdict?.action !== 'masked') {
-    return result.toUIMessageStreamResponse({ onError: errorMessage });
+    return withSanitizedBody(result.toUIMessageStreamResponse({ onError: errorMessage }));
   }
 
   // Masked: attach the verdict to the reply so the UI can show it and later turns reuse the masked text.
   const data = verdict;
-  return createUIMessageStreamResponse({
+  return withSanitizedBody(createUIMessageStreamResponse({
     stream: createUIMessageStream({
       onError: errorMessage,
       execute: ({ writer }) => {
@@ -188,5 +234,5 @@ export async function POST(req: Request) {
         writer.merge(result.toUIMessageStream({ sendStart: false, onError: errorMessage }));
       },
     }),
-  });
+  }));
 }

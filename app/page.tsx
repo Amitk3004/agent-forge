@@ -7,7 +7,7 @@ import { MessageBubble } from './components/MessageBubble';
 import { StatusIndicator } from './components/StatusIndicator';
 import { SuggestedPrompts } from './components/SuggestedPrompts';
 import { Header } from './components/Header';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, type ChatMode } from './components/Sidebar';
 import { DEFAULT_MODEL_KEY, getModel, type SamplingSettings } from '@/lib/models';
 import { getBrowserLocation } from '@/lib/location';
 
@@ -22,10 +22,11 @@ export default function ChatPage() {
   const [modelKey, setModelKey] = useState(DEFAULT_MODEL_KEY);
   const [settings, setSettings] = useState<SamplingSettings>({});
   const [sessionId, setSessionId] = useState('');
+  const [chatMode, setChatMode] = useState<ChatMode>('general');
 
   // onToolCall is captured once by useChat, so read the latest model/settings through a ref.
-  const bodyRef = useRef({ modelKey, settings, sessionId });
-  bodyRef.current = { modelKey, settings, sessionId };
+  const bodyRef = useRef({ modelKey, settings, sessionId, chatMode });
+  bodyRef.current = { modelKey, settings, sessionId, chatMode };
 
   const { messages, sendMessage, stop, status, setMessages, error, addToolOutput } = useChat({
     // Resubmit once every tool call in the last reply has an output, so the agent loop continues.
@@ -61,6 +62,7 @@ export default function ChatPage() {
         const parsed = JSON.parse(storedSettings);
         setModelKey(getModel(parsed.modelKey).key);
         setSettings(parsed.settings ?? {});
+        if (parsed.chatMode === 'documents') setChatMode('documents');
       }
       let sid = localStorage.getItem(SESSION_KEY) ?? '';
       if (!sid) {
@@ -75,12 +77,12 @@ export default function ChatPage() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelKey, settings }));
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ modelKey, settings, chatMode }));
     } catch {}
-  }, [hydrated, modelKey, settings]);
+  }, [hydrated, modelKey, settings, chatMode]);
 
-  // Each request carries the current model, sampling settings, and session ID.
-  const send = (text: string) => sendMessage({ text }, { body: { modelKey, settings, sessionId } });
+  // Each request carries the current model, sampling settings, session ID and chat mode.
+  const send = (text: string) => sendMessage({ text }, { body: { modelKey, settings, sessionId, chatMode } });
 
   // Persist messages to localStorage on every change
   useEffect(() => {
@@ -91,16 +93,36 @@ export default function ChatPage() {
 
   // Scroll-to-bottom
   const listRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Set to true on submit so the next messages effect scrolls instantly to the new message,
+  // then resets so streaming chunks scroll smoothly while the user stays near the bottom.
+  const pendingScrollRef = useRef(false);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
 
-  const scrollToBottom = () => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+  const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior });
   };
 
-  // Auto-scroll when new messages arrive, only if already near the bottom
+  // Grow the textarea up to 6 lines, then scroll inside it.
+  const resizeTextarea = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    // text-sm line-height ≈ 21px, py-2 padding = 16px total → 6-line max ≈ 142px
+    el.style.height = Math.min(el.scrollHeight, 142) + 'px';
+  };
+
+  // Auto-scroll when messages update.
+  // If the user just submitted, jump instantly to show their message then track the stream.
+  // Otherwise only follow the stream when already near the bottom.
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
+    if (pendingScrollRef.current) {
+      scrollToBottom('instant');
+      pendingScrollRef.current = false;
+      return;
+    }
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     if (distFromBottom < 100) scrollToBottom();
   }, [messages]);
@@ -119,11 +141,24 @@ export default function ChatPage() {
     setShowScrollBtn(false);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitInput = () => {
     if (!input.trim() || isLoading) return;
+    pendingScrollRef.current = true;
     send(input);
     setInput('');
+    if (textareaRef.current) textareaRef.current.style.height = 'auto';
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitInput();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submitInput();
+    }
   };
 
   return (
@@ -132,6 +167,8 @@ export default function ChatPage() {
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         sessionId={sessionId}
+        chatMode={chatMode}
+        onChatModeChange={setChatMode}
         modelKey={modelKey}
         settings={settings}
         onModelChange={(key) => { setModelKey(key); setSettings({}); }}
@@ -171,7 +208,7 @@ export default function ChatPage() {
         {showScrollBtn && (
           <div className="absolute bottom-20 left-0 right-0 flex justify-center pointer-events-none z-10">
             <button
-              onClick={scrollToBottom}
+              onClick={() => scrollToBottom()}
               className="pointer-events-auto bg-white border border-gray-200 rounded-full w-8 h-8 flex items-center justify-center shadow-md hover:shadow-lg text-gray-500 hover:text-gray-700 transition-all"
               title="Scroll to bottom"
             >
@@ -181,19 +218,22 @@ export default function ChatPage() {
         )}
 
         <div className="shrink-0 bg-white border-t border-gray-100">
-          <form onSubmit={handleSubmit} className="max-w-2xl mx-auto flex gap-2 p-4">
-            <input
-              className="flex-1 border border-gray-300 rounded-full px-4 py-2 text-sm outline-none focus:border-blue-500"
+          <form onSubmit={handleSubmit} className="max-w-2xl mx-auto flex items-end gap-2 p-4">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              className="flex-1 border border-gray-300 rounded-2xl px-4 py-2 text-sm outline-none focus:border-blue-500 resize-none overflow-y-auto leading-normal"
               value={input}
               placeholder="Type a message…"
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => { setInput(e.target.value); resizeTextarea(); }}
+              onKeyDown={handleKeyDown}
               disabled={isLoading}
             />
             {isLoading ? (
               <button
                 type="button"
                 onClick={stop}
-                className="bg-red-500 text-white rounded-full px-5 py-2 text-sm font-medium hover:bg-red-600 transition-colors"
+                className="shrink-0 bg-red-500 text-white rounded-full px-5 py-2 text-sm font-medium hover:bg-red-600 transition-colors"
               >
                 Stop
               </button>
@@ -201,7 +241,7 @@ export default function ChatPage() {
               <button
                 type="submit"
                 disabled={!input.trim()}
-                className="bg-blue-600 text-white rounded-full px-5 py-2 text-sm font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
+                className="shrink-0 bg-blue-600 text-white rounded-full px-5 py-2 text-sm font-medium disabled:opacity-50 hover:bg-blue-700 transition-colors"
               >
                 Send
               </button>

@@ -206,6 +206,16 @@ export function createSearchKnowledgeBaseTool(sessionId: string) {
     }),
     execute: async ({ query }: { query: string }): Promise<DocSourceOutput> => {
       const chunks = await retrieveChunks(query, sessionId || undefined);
+      if (chunks.length === 0) {
+        return {
+          query,
+          chunks: [],
+          noResultsInstruction:
+            'The knowledge base returned no relevant results for this query. ' +
+            'You MUST respond with exactly: "I couldn\'t find information about this topic in the uploaded documents." ' +
+            'Do NOT answer from your own training knowledge under any circumstances.',
+        };
+      }
       return { query, chunks };
     },
   };

@@ -1,6 +1,7 @@
 // List and delete files in the Knowledge Base S3 bucket.
-// GET    /api/files?scope=global              → global files (global/ prefix)
+// GET    /api/files?scope=global              → global files (KB_GLOBAL_PREFIX env var, default "global/")
 // GET    /api/files?scope=session&sessionId=X → session files (sessions/X/ prefix)
+// GET    /api/files?scope=debug               → lists all keys at the bucket root (dev only, to find actual prefixes)
 // DELETE /api/files?key=sessions/X/file.pdf  → delete a session file + its sidecar
 
 import { S3Client, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -24,17 +25,30 @@ export async function GET(req: Request) {
   const scope = searchParams.get('scope');
   const sessionId = searchParams.get('sessionId');
 
+  // Debug scope: list everything at bucket root so you can find the real prefix
+  if (scope === 'debug') {
+    const res = await s3.send(new ListObjectsV2Command({ Bucket: bucket }));
+    return Response.json({
+      keys: (res.Contents ?? []).map((o) => o.Key),
+      globalPrefixUsed: process.env.KB_GLOBAL_PREFIX ?? 'global/',
+    });
+  }
+
+  // KB_GLOBAL_PREFIX lets you match whatever folder your files are actually in.
+  // Default: "global/" — set to "" if files are at the bucket root.
+  const globalPrefix = process.env.KB_GLOBAL_PREFIX ?? 'global/';
+
   const prefix =
     scope === 'session' && sessionId
       ? `sessions/${sessionId}/`
-      : 'global/';
+      : globalPrefix;
 
   const res = await s3.send(
     new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix }),
   );
 
   const files = (res.Contents ?? [])
-    .filter((obj) => obj.Key && !obj.Key.endsWith('.metadata.json'))
+    .filter((obj) => obj.Key && !obj.Key.endsWith('/') && !obj.Key.endsWith('.metadata.json'))
     .map((obj) => ({
       key: obj.Key ?? '',
       name: obj.Key?.split('/').pop() ?? '',
@@ -61,6 +75,9 @@ export async function DELETE(req: Request) {
   await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
   // Also remove the sidecar if present (ignore errors — it may not exist)
   await s3.send(new DeleteObjectCommand({ Bucket: bucket, Key: `${key}.metadata.json` })).catch(() => {});
+
+  // Ingestion is triggered automatically by an S3 event notification → Lambda.
+  // No explicit StartIngestionJob call needed here.
 
   return Response.json({ deleted: key });
 }

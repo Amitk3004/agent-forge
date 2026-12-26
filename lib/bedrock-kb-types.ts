@@ -13,4 +13,7 @@ export type KBChunk = {
 export type DocSourceOutput = {
   query: string;
   chunks: KBChunk[];
+  // Present only when no relevant chunks were found. The model reads this as part of
+  // the tool result and must follow the instruction — more reliable than a system prompt rule.
+  noResultsInstruction?: string;
 };
