@@ -14,7 +14,16 @@ import { awsRegion, awsCredentials } from '@/lib/aws';
 
 export const maxDuration = 10;
 
-const s3 = new S3Client({ region: awsRegion, credentials: awsCredentials });
+// requestChecksumCalculation: 'WHEN_REQUIRED' prevents the SDK from embedding a
+// CRC32 checksum in the presigned URL query string. SDK v3.713+ adds checksums by
+// default; a presigned URL gets the CRC32 of an empty body, which never matches
+// the actual file the browser uploads — causing a SignatureDoesNotMatch error.
+const s3 = new S3Client({
+  region: awsRegion,
+  credentials: awsCredentials,
+  requestChecksumCalculation: 'WHEN_REQUIRED',
+  responseChecksumValidation: 'WHEN_REQUIRED',
+});
 
 const ALLOWED_TYPES = new Set([
   'application/pdf',
