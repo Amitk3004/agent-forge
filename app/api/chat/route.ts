@@ -144,13 +144,19 @@ function dropRedactedReasoning(messages: ModelMessage[]): ModelMessage[] {
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function POST(req: Request) {
-  const { messages: incoming, modelKey, settings, sessionId = '', chatMode = 'general' }: {
+  let body: {
     messages: UIMessage[];
     modelKey?: string;
     settings?: SamplingSettings;
     sessionId?: string;
     chatMode?: 'general' | 'documents';
-  } = await req.json();
+  };
+  try {
+    body = await req.json();
+  } catch {
+    return new Response('Invalid or empty request body', { status: 400 });
+  }
+  const { messages: incoming, modelKey, settings, sessionId = '', chatMode = 'general' } = body;
 
   let messages = sanitizeHistory(incoming);
 

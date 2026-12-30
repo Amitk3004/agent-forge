@@ -8,7 +8,7 @@ import { Check, Copy } from 'lucide-react';
 import { ToolOutput } from './ToolOutput';
 import { GuardrailCard } from './GuardrailCard';
 import type { GuardrailData } from '@/lib/guardrail-types';
-import type { TokenUsage, QuotaExceededData } from '@/lib/usage-types';
+import type { TokenUsage } from '@/lib/usage-types';
 
 // Action row shown under a message; hidden until the message (the `group`) is hovered
 // or focused, but it keeps its height so the layout doesn't jump on hover.
@@ -103,13 +103,11 @@ export function MessageBubble({ message }: { message: UIMessage }) {
           }
 
           if (part.type === 'data-quota') {
-            const q = part.data as QuotaExceededData;
             return (
               <div key={i} className="px-4 py-3 rounded-2xl rounded-bl-sm bg-orange-50 border border-orange-200 text-sm text-orange-800 space-y-1">
                 <p className="font-semibold">Daily limit reached</p>
                 <p className="text-orange-700 text-xs">
-                  You&apos;ve used {q.tokensUsed.toLocaleString()} of {q.limit.toLocaleString()} tokens today.
-                  Your quota resets at midnight UTC.
+                  You&apos;ve used all your tokens for today. Your quota resets at midnight UTC.
                 </p>
               </div>
             );
