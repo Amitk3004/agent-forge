@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { retrieveChunks } from '@/lib/bedrock-kb';
+import type { DocSourceOutput } from '@/lib/bedrock-kb-types';
+
+export const KB_ENABLED = Boolean(process.env.KNOWLEDGE_BASE_ID);
 
 export const webSearch = {
   description:
@@ -191,3 +195,28 @@ export const getUserLocation = {
     "Get the user's current location (city, region, country, coordinates) from their browser's geolocation. Call this FIRST, on its own, whenever the answer depends on where the user is and they have not named a place (e.g. \"weather here\", \"near me\", \"local news\", \"my time\"). Then use the returned city in the next tool call.",
   inputSchema: z.object({}),
 };
+
+// Factory: closes over sessionId so the metadata filter is applied per-request.
+export function createSearchKnowledgeBaseTool(sessionId: string) {
+  return {
+    description:
+      'Search the knowledge base for relevant passages from pre-loaded documents (PDFs, articles, guides). Call this whenever the user asks about topics that may be covered in the available documents, or when they explicitly mention "documents", "files", "knowledge base", or ask you to search uploaded content.',
+    inputSchema: z.object({
+      query: z.string().describe('A focused search query to find relevant document passages'),
+    }),
+    execute: async ({ query }: { query: string }): Promise<DocSourceOutput> => {
+      const chunks = await retrieveChunks(query, sessionId || undefined);
+      if (chunks.length === 0) {
+        return {
+          query,
+          chunks: [],
+          noResultsInstruction:
+            'The knowledge base returned no relevant results for this query. ' +
+            'You MUST respond with exactly: "I couldn\'t find information about this topic in the uploaded documents." ' +
+            'Do NOT answer from your own training knowledge under any circumstances.',
+        };
+      }
+      return { query, chunks };
+    },
+  };
+}

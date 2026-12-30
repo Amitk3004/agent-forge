@@ -41,7 +41,7 @@ export function SettingsPanel({
     .join(' · ');
 
   return (
-    <div className="border-b border-gray-100 bg-gray-50 px-4 py-2 shrink-0 text-xs">
+    <div className="text-xs">
       <div className="flex items-center gap-2">
         <select
           value={modelKey}

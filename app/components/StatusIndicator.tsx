@@ -6,6 +6,7 @@ const TOOL_LABELS: Record<string, string> = {
   getStockPrice: 'Fetching stock data',
   getTimeZone: 'Looking up timezone',
   getUserLocation: 'Waiting for location permission',
+  searchKnowledgeBase: 'Searching documents',
 };
 
 export function StatusIndicator({ messages, status }: { messages: UIMessage[]; status: string }) {

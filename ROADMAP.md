@@ -43,6 +43,8 @@ The goal: demonstrate a production-grade agentic AI system covering the full spe
 - **Guided empty state** — general-question prompts plus live-data prompts (when tools are on), shown only after localStorage check to prevent flicker
 - **Scroll-to-bottom button** — centered floating `↓` button appears when scrolled up; auto-hides at bottom
 - **Copy on hover** — Copy action with icon + label appears below any message (user or assistant) on hover, with a green "Copied" confirmation
+- **Auto-growing textarea** — input expands up to 6 lines as the user types, then scrolls; Enter submits, Shift+Enter adds a newline
+- **Scroll-on-submit** — when the user scrolls up and submits a new message, the view instantly jumps to the new message and follows the streaming response (pending-scroll ref pattern)
 
 ### Tool Calling
 - **Multi-step tool execution** — model calls tools, receives results, and continues generating (up to 5 steps via `stopWhen: stepCountIs`)
@@ -66,25 +68,31 @@ The goal: demonstrate a production-grade agentic AI system covering the full spe
 ### Streaming & Controls
 - **Streaming abort** — Send button swaps to red Stop button during generation; calls `useChat.stop()` which aborts the fetch and closes the server stream cleanly
 
+### RAG — Amazon Bedrock Knowledge Bases
+- **`searchKnowledgeBase` tool** — calls the Knowledge Base `Retrieve` API (`@aws-sdk/client-bedrock-agent-runtime`); returns scored chunks with source file metadata; score threshold (0.40) discards weak matches before they reach the model
+- **Two-step RAG** — model calls the tool, reads chunks as a tool result, then synthesises a grounded answer; streaming, guardrails and sampling settings all stay in force
+- **DocSourcesCard** — citation card per KB query: query text, chunk snippets, source file name, relevance score badge (green ≥70%, amber ≥40%)
+- **Session document upload** — browser → GET presigned S3 PUT URL (`/api/upload`) → PUT directly to S3 (bypasses Vercel 4.5 MB limit) → server writes `.metadata.json` sidecar; max 10 MB, PDF/DOCX/TXT
+- **Ingestion job polling** — POST `/api/ingest` starts a `StartIngestionJobCommand`; client polls GET `/api/ingest?jobId=X` every 3 s until COMPLETE/FAILED; `DocUploadPanel` shows uploading → syncing → ready phases with a progress bar
+- **File library** — sidebar `FileLibrary` with My Files / Global tabs; session files are deletable; refresh key propagates from upload completion
+- **Event-driven ingestion for deletes** — S3 `ObjectRemoved` event → Lambda → `StartIngestionJob` (incremental delta sync); app DELETE handler only removes the S3 object, ingestion is fully decoupled
+- **Session isolation** — session files stored under `sessions/<uuid>/` with `.metadata.json` sidecar `{scope:"session",sessionId:"<uuid>"}` global docs under their prefix with `{scope:"global"}`; Bedrock `orAll` metadata filter gated behind `KB_METADATA_FILTER` env var; S3 check before building filter prevents Bedrock `orAll` from returning empty when session branch has no matches
+- **Chat mode toggle** — General / Documents segmented control in sidebar; Documents mode forces `searchKnowledgeBase` on every query and disables all other tools at the route level (not just via system prompt); General mode has full tool access
+- **Strict Documents mode** — model is physically restricted to the KB tool only; `noResultsInstruction` embedded in the tool result when chunks are empty forces "not found" response; model cannot fall back to its own training knowledge
+- **Output security** — `lib/sanitize.ts` stream sanitizer wraps every model response; strips S3 URIs, AWS ARNs, bucket names, session paths; system prompt security rules added to all prompt variants (never reveal infra details, redirect file-management requests to sidebar)
+
 ### Architecture
 - **Per-tool UI cards** — each tool result renders as a dedicated typed component
 - **Tool dispatcher pattern** — `ToolOutput.tsx` maps `toolName → card` in one place
 - **Client-side tool pattern** — a tool with no server `execute` runs in the browser via `onToolCall` + `addToolOutput`, and `sendAutomaticallyWhen` resubmits to continue the loop
 - **Context-only tool pattern** — tools that inform the LLM but return `null` in UI (e.g. `getCurrentDateTime`)
 - **Component-based layout** — `Header`, `MessageBubble`, `StatusIndicator`, `ToolOutput`, `SuggestedPrompts` are independent and composable
+- **Dynamic tool selection** — `activeTools` built per-request based on `chatMode`; Documents mode gets only the KB tool, General mode gets all tools
+- **Mode-scoped system prompts** — `buildSystemPrompt` switches on `chatMode`; each variant has its own rules plus a shared `SECURITY_RULES` block appended at all times
 
 ---
 
 ## 📋 Planned
-
-### 🔜 Next up: RAG on Bedrock Knowledge Bases
-The Knowledge Base is already created in AWS; the app side is next.
-
-- **`searchKnowledgeBase` tool** — call the Knowledge Base `Retrieve` API (`@aws-sdk/client-bedrock-agent-runtime`) and return chunks with source metadata
-- **Routing** — the model chooses between its own knowledge, `searchKnowledgeBase` (your documents) and `webSearch` (current events) via tool selection and system-prompt rules
-- **Citations** — `DocSourcesCard` reusing `SourceBadge`, with sources cited in the answer
-- **Document upload** — presigned S3 upload → `StartIngestionJob` → ingestion status in the UI
-- **IAM** — add `bedrock:Retrieve` (and S3 / ingestion permissions for upload)
 
 ---
 
@@ -107,7 +115,7 @@ Input and output safety controls that prevent misuse and enforce response qualit
 - **Output filtering** — attach the guardrail to the model call (`providerOptions.bedrock.guardrailConfig`) or run `ApplyGuardrail` with `source: 'OUTPUT'` on responses
 - **Contextual grounding check** — once RAG lands, flag answers not supported by retrieved documents
 - **Topic scoping** — denied topics configured on the guardrail (e.g. personalised investment advice)
-- **Rate limiting** — per-user request throttling (e.g. Upstash Ratelimit) before any public deploy
+- **Rate limiting** — per-session daily token and request quota (DynamoDB: `MAX_TOKENS_PER_DAY` + `MAX_REQUESTS_PER_DAY` env vars); checked before the guardrail; IAM needs `dynamodb:GetItem/PutItem/UpdateItem` on the quota table
 
 ---
 

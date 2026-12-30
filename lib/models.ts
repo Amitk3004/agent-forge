@@ -30,6 +30,39 @@ export const MODELS: ModelConfig[] = [
       topK: { min: 1, max: 128, step: 1, default: 50 },
     },
   },
+  {
+    key: 'ergo-1',
+    label: 'Amazon Ergo 1',
+    bedrockId: 'global.amazon.ergo-1.0',
+    topKField: null,
+    params: {
+      temperature: { min: 0, max: 1, step: 0.05, default: 0.7 },
+      topP: { min: 0, max: 1, step: 0.05, default: 0.9 },
+      topK: { min: 1, max: 128, step: 1, default: 50 },
+    },
+  }
+  /* {
+    key: 'nova-2-micro',
+    label: 'Amazon Nova 2 Micro',
+    bedrockId: 'amazon.nova-micro-v1:0',
+    topKField: 'nova',
+    params: {
+      temperature: { min: 0, max: 1, step: 0.05, default: 0.7 },
+      topP: { min: 0, max: 1, step: 0.05, default: 0.9 },
+      topK: { min: 1, max: 128, step: 1, default: 50 },
+    },
+  },
+  {
+    key: 'nova-2-pro',
+    label: 'Amazon Nova 2 Pro',
+    bedrockId: 'global.amazon.nova-2-pro-v1:0',
+    topKField: 'nova',
+    params: {
+      temperature: { min: 0, max: 1, step: 0.05, default: 0.7 },
+      topP: { min: 0, max: 1, step: 0.05, default: 0.9 },
+      topK: { min: 1, max: 128, step: 1, default: 50 },
+    },
+  }, */
   /* {
     key: 'claude-haiku-4.5',
     label: 'Claude Haiku 4.5',
