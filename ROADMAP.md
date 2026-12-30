@@ -81,6 +81,14 @@ The goal: demonstrate a production-grade agentic AI system covering the full spe
 - **Strict Documents mode** — model is physically restricted to the KB tool only; `noResultsInstruction` embedded in the tool result when chunks are empty forces "not found" response; model cannot fall back to its own training knowledge
 - **Output security** — `lib/sanitize.ts` stream sanitizer wraps every model response; strips S3 URIs, AWS ARNs, bucket names, session paths; system prompt security rules added to all prompt variants (never reveal infra details, redirect file-management requests to sidebar)
 
+### Rate Limiting — DynamoDB per-session daily quota
+- **Daily token quota** — `lib/quota.ts`: `checkQuota` / `incrementQuota` backed by a DynamoDB table (`agentforge-quotas`); PK `sessionId`, attributes `tokens`, `date`, `ttl` (DynamoDB TTL auto-cleans rows after 2 days)
+- **Quota check before guardrail** — exceeded sessions get a `data-quota` stream part (orange "Daily limit reached" card) and the model is never called
+- **Fail-open** — if `DYNAMODB_QUOTAS_TABLE` is unset or DynamoDB errors, quota check returns `{ allowed: true }`; never blocks on infra failure
+- **Token usage badges** — `data-usage` stream part written after `await result.usage` (once stream completes); `TokenBadge` shows ↑ input · ↓ output tokens under every assistant reply
+- **Day-reset logic** — atomic `UpdateItem` with condition on today's date; `ConditionalCheckFailedException` triggers a full reset to handle day boundary without a cron job
+- **`lib/usage-types.ts`** — `TokenUsage` / `QuotaExceededData` types shared between server and UI (no AWS SDK imports)
+
 ### Architecture
 - **Per-tool UI cards** — each tool result renders as a dedicated typed component
 - **Tool dispatcher pattern** — `ToolOutput.tsx` maps `toolName → card` in one place
@@ -115,7 +123,7 @@ Input and output safety controls that prevent misuse and enforce response qualit
 - **Output filtering** — attach the guardrail to the model call (`providerOptions.bedrock.guardrailConfig`) or run `ApplyGuardrail` with `source: 'OUTPUT'` on responses
 - **Contextual grounding check** — once RAG lands, flag answers not supported by retrieved documents
 - **Topic scoping** — denied topics configured on the guardrail (e.g. personalised investment advice)
-- **Rate limiting** — per-session daily token and request quota (DynamoDB: `MAX_TOKENS_PER_DAY` + `MAX_REQUESTS_PER_DAY` env vars); checked before the guardrail; IAM needs `dynamodb:GetItem/PutItem/UpdateItem` on the quota table
+- ✅ **Rate limiting** — per-session daily token quota backed by DynamoDB (`agentforge-quotas` table, TTL-auto-cleaned); `checkQuota` runs before the guardrail; exceeded sessions get a 429-style `data-quota` stream part rendered as an orange card; token counts (`data-usage` part) shown under every assistant reply (see Implemented)
 
 ---
 
