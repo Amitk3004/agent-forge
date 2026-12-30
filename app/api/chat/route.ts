@@ -15,6 +15,8 @@ import { GUARDRAIL_ENABLED, checkInput } from '@/lib/guardrail';
 import { awsCredentials, awsRegion } from '@/lib/aws';
 import type { GuardrailData } from '@/lib/guardrail-types';
 import { withSanitizedBody } from '@/lib/sanitize';
+import { checkQuota, incrementQuota, MAX_TOKENS } from '@/lib/quota';
+import type { TokenUsage, QuotaExceededData } from '@/lib/usage-types';
 
 export const maxDuration = 60;
 
@@ -152,6 +154,21 @@ export async function POST(req: Request) {
 
   let messages = sanitizeHistory(incoming);
 
+  // Quota check: enforce daily token limit before any model call.
+  const quota = await checkQuota(sessionId);
+  if (!quota.allowed) {
+    const qData: QuotaExceededData = { tokensUsed: quota.tokensUsed, limit: MAX_TOKENS };
+    return createUIMessageStreamResponse({
+      stream: createUIMessageStream({
+        execute: ({ writer }) => {
+          writer.write({ type: 'start' });
+          writer.write({ type: 'data-quota', data: qData });
+          writer.write({ type: 'finish' });
+        },
+      }),
+    });
+  }
+
   // Input guardrail: check only the newest user message, before any model call.
   let verdict: GuardrailData | null = null;
   const last = messages.at(-1);
@@ -218,20 +235,26 @@ export async function POST(req: Request) {
     }),
   });
 
-  // Surface the real Bedrock error (e.g. an unsupported parameter) instead of a generic message.
-  if (verdict?.action !== 'masked') {
-    return withSanitizedBody(result.toUIMessageStreamResponse({ onError: errorMessage }));
-  }
-
-  // Masked: attach the verdict to the reply so the UI can show it and later turns reuse the masked text.
-  const data = verdict;
+  // All responses go through createUIMessageStream so we can append token usage at the end.
+  const guardrailData = verdict?.action === 'masked' ? verdict : null;
   return withSanitizedBody(createUIMessageStreamResponse({
     stream: createUIMessageStream({
       onError: errorMessage,
-      execute: ({ writer }) => {
+      execute: async ({ writer }) => {
         writer.write({ type: 'start' });
-        writer.write({ type: 'data-guardrail', data });
+        if (guardrailData) writer.write({ type: 'data-guardrail', data: guardrailData });
         writer.merge(result.toUIMessageStream({ sendStart: false, onError: errorMessage }));
+
+        // result.usage resolves when the full stream has finished — safe to write after.
+        const usage = await result.usage;
+        const usageData: TokenUsage = {
+          inputTokens: usage.inputTokens ?? 0,
+          outputTokens: usage.outputTokens ?? 0,
+        };
+        writer.write({ type: 'data-usage', data: usageData });
+        incrementQuota(sessionId, usageData.inputTokens + usageData.outputTokens).catch(
+          (err) => console.error('[Quota] increment failed:', err),
+        );
       },
     }),
   }));

@@ -8,6 +8,7 @@ import { Check, Copy } from 'lucide-react';
 import { ToolOutput } from './ToolOutput';
 import { GuardrailCard } from './GuardrailCard';
 import type { GuardrailData } from '@/lib/guardrail-types';
+import type { TokenUsage, QuotaExceededData } from '@/lib/usage-types';
 
 // Action row shown under a message; hidden until the message (the `group`) is hovered
 // or focused, but it keeps its height so the layout doesn't jump on hover.
@@ -35,7 +36,18 @@ function MessageActions({ text, align }: { text: string; align: 'left' | 'right'
   );
 }
 
-function AssistantBubble({ text }: { text: string }) {
+function TokenBadge({ usage }: { usage: TokenUsage }) {
+  return (
+    <div className="flex items-center gap-1 mt-1 text-[10px] text-gray-400 select-none">
+      <span title="Input tokens">↑ {usage.inputTokens.toLocaleString()}</span>
+      <span className="text-gray-300">·</span>
+      <span title="Output tokens">↓ {usage.outputTokens.toLocaleString()}</span>
+      <span className="text-gray-300">tokens</span>
+    </div>
+  );
+}
+
+function AssistantBubble({ text, usage }: { text: string; usage?: TokenUsage }) {
   return (
     <div className="group">
       <div className="px-4 py-3 rounded-2xl rounded-bl-sm bg-white border border-gray-200 text-sm text-gray-800
@@ -54,6 +66,7 @@ function AssistantBubble({ text }: { text: string }) {
         prose-hr:border-gray-200">
         <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
       </div>
+      {usage && <TokenBadge usage={usage} />}
       <MessageActions text={text} align="left" />
     </div>
   );
@@ -61,6 +74,11 @@ function AssistantBubble({ text }: { text: string }) {
 
 export function MessageBubble({ message }: { message: UIMessage }) {
   const isUser = message.role === 'user';
+
+  // Extract usage once so AssistantBubble can receive it alongside the text part.
+  const usagePart = message.parts.find((p) => p.type === 'data-usage') as
+    | { data: TokenUsage }
+    | undefined;
 
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
@@ -77,12 +95,28 @@ export function MessageBubble({ message }: { message: UIMessage }) {
                 </div>
               );
             }
-            return <AssistantBubble key={i} text={part.text} />;
+            return <AssistantBubble key={i} text={part.text} usage={usagePart?.data} />;
           }
 
           if (part.type === 'data-guardrail') {
             return <GuardrailCard key={i} data={part.data as GuardrailData} />;
           }
+
+          if (part.type === 'data-quota') {
+            const q = part.data as QuotaExceededData;
+            return (
+              <div key={i} className="px-4 py-3 rounded-2xl rounded-bl-sm bg-orange-50 border border-orange-200 text-sm text-orange-800 space-y-1">
+                <p className="font-semibold">Daily limit reached</p>
+                <p className="text-orange-700 text-xs">
+                  You&apos;ve used {q.tokensUsed.toLocaleString()} of {q.limit.toLocaleString()} tokens today.
+                  Your quota resets at midnight UTC.
+                </p>
+              </div>
+            );
+          }
+
+          // data-usage is consumed above; skip rendering it as a separate element.
+          if (part.type === 'data-usage') return null;
 
           if (isToolUIPart(part)) {
             return <div key={i}><ToolOutput part={part} /></div>;

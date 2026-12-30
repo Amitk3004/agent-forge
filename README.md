@@ -54,6 +54,12 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 - **Stream sanitizer** (`lib/sanitize.ts`) — wraps every model response and strips S3 URIs, AWS ARNs, bucket names and session paths before bytes leave the server
 - **Security rules** in every system prompt variant — model is instructed never to reveal infrastructure details
 
+### Rate limiting — daily token quota
+- **Per-session daily limit** — `lib/quota.ts` checks a DynamoDB table before the guardrail runs; sessions that exceed `MAX_TOKENS_PER_DAY` receive an orange "Daily limit reached" card instead of a model response
+- **Token usage badges** — input and output token counts (↑ / ↓) shown under every assistant reply, sourced from Bedrock's usage report appended to the stream
+- **Fail-open** — if `DYNAMODB_QUOTAS_TABLE` is unset (e.g. local dev) or DynamoDB errors, the quota check passes silently
+- **Auto-reset** — the DynamoDB item carries a `ttl` attribute (TTL enabled on the table); the counter resets atomically at midnight UTC without a cron job
+
 ### UI cards
 - **WeatherCard**, **StockCard**, **TimeZoneCard**, **LocationCard**, **SearchCard** (collapsible, with source badges)
 - **GuardrailCard** — blocked / masked verdict with the policies that fired
@@ -90,7 +96,7 @@ A streaming AI chat app built with **Next.js 14**, the **Vercel AI SDK v6**, and
 | Knowledge Base | Amazon Bedrock Knowledge Base via `@aws-sdk/client-bedrock-agent-runtime` (`RetrieveCommand`); documents in S3 (`@aws-sdk/client-s3`) |
 | Web search | Tavily Search API |
 | Weather / Stocks | WeatherAPI.com / Alpha Vantage |
-| Persistence | Browser `localStorage` for chat + settings; Amazon S3 for uploaded documents |
+| Persistence | Browser `localStorage` for chat + settings; Amazon S3 for documents; Amazon DynamoDB for per-session daily token quota |
 | Styling | Tailwind CSS v3 + `@tailwindcss/typography`, `lucide-react` icons |
 | Markdown | `react-markdown` + `remark-gfm` |
 | Validation | Zod |
@@ -107,21 +113,26 @@ POST /api/chat  (Next.js route on Vercel)
    │
    ├─ 1. sanitizeHistory   drop previously blocked turns, keep masked text masked
    │
-   ├─ 2. ApplyGuardrail    newest user message ──► Bedrock Guardrails
+   ├─ 2. checkQuota        DynamoDB daily token quota check
+   │        └─ exceeded → stream a QuotaCard (orange), stop (no model call)
+   │
+   ├─ 3. ApplyGuardrail    newest user message ──► Bedrock Guardrails
    │        ├─ blocked → stream a GuardrailCard, stop (no model call)
    │        └─ masked  → replace text with anonymised version
    │
-   ├─ 3. activeTools       chatMode === 'documents' → KB tool only
+   ├─ 4. activeTools       chatMode === 'documents' → KB tool only
    │                        chatMode === 'general'   → all tools
    │
-   ├─ 4. streamText        Bedrock Converse ──► Nova 2 Lite / Ergo 1 / …
+   ├─ 5. streamText        Bedrock Converse ──► Nova 2 Lite / Ergo 1 / …
    │        └─ tool calls  webSearch / weather / stocks / searchKnowledgeBase
    │                        (KB → Bedrock Retrieve API → scored chunks)
    │
-   ├─ 5. withSanitizedBody strip S3 URIs, ARNs, session paths from stream
+   ├─ 6. withSanitizedBody strip S3 URIs, ARNs, session paths from stream
+   │        └─ data-usage  token counts appended after stream completes → incrementQuota
    │
    ▼
-UI message stream → MessageBubble renders text, tool cards, guardrail cards, DocSourcesCard
+UI message stream → MessageBubble renders text, tool cards, guardrail/quota cards,
+                    DocSourcesCard, TokenBadge (↑ input · ↓ output tokens)
 ```
 
 No separate backend is needed: the Next.js route handler is the server, and Bedrock and Guardrails are managed AWS services.
@@ -139,6 +150,8 @@ lib/
 ├── guardrail.ts                # ApplyGuardrail call + verdict parsing (server only)
 ├── guardrail-types.ts          # Verdict types shared by route and UI
 ├── sanitize.ts                 # Stream sanitizer: strips S3 URIs, ARNs, session paths
+├── quota.ts                    # DynamoDB per-session daily token quota (server only)
+├── usage-types.ts              # TokenUsage / QuotaExceededData types (server + client safe)
 ├── bedrock-kb.ts               # Bedrock KB Retrieve API + S3 session-file check (server)
 └── bedrock-kb-types.ts         # KBChunk / DocSourceOutput types (server + client safe)
 app/
@@ -227,13 +240,17 @@ KB_METADATA_FILTER=true        # 'true' to scope retrieval by session / global m
 TAVILY_API_KEY=tvly-...
 WEATHER_API_KEY=...
 ALPHA_VANTAGE_API_KEY=...
+
+# Rate limiting — DynamoDB daily token quota (omit both to disable in local dev)
+DYNAMODB_QUOTAS_TABLE=agentforge-quotas
+MAX_TOKENS_PER_DAY=20000
 ```
 
 - **Tavily** — [app.tavily.com](https://app.tavily.com) (free tier)
 - **WeatherAPI** — [weatherapi.com](https://www.weatherapi.com) (free tier)
 - **Alpha Vantage** — [alphavantage.co](https://www.alphavantage.co/support/#api-key) (free tier: 25 req/day)
 
-IAM permissions needed for the KB features (add to the existing policy):
+IAM permissions needed for the KB and quota features (add to the existing policy):
 
 ```json
 {
@@ -245,11 +262,20 @@ IAM permissions needed for the KB features (add to the existing policy):
     "s3:PutObject",
     "s3:GetObject",
     "s3:DeleteObject",
-    "s3:ListBucket"
+    "s3:ListBucket",
+    "dynamodb:GetItem",
+    "dynamodb:UpdateItem"
   ],
   "Resource": "*"
 }
 ```
+
+**DynamoDB setup** (one-time, in the AWS console or CLI):
+1. Create a table named `agentforge-quotas` (or the value of `DYNAMODB_QUOTAS_TABLE`) in `ap-south-1`.
+   - Partition key: `sessionId` (String). No sort key.
+2. Enable TTL on the `ttl` attribute — DynamoDB will auto-delete rows after their TTL timestamp passes.
+
+The app handles day resets atomically; no cron job is needed.
 
 ### 4. Run the dev server
 
